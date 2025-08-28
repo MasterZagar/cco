@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Kanban - Organização CCO</title>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; background: #f9fafb; color: #333; }
+h2 { color: #2c3e50; }
+input, button, select, textarea { padding: 8px; margin: 5px; border-radius: 6px; border: 1px solid #ccc; }
+button { cursor: pointer; }
+.kanban { display: flex; gap: 10px; margin-top: 20px; height: 70vh; }
+.column { background: #e2e8f0; padding: 10px; border-radius: 10px; flex: 1; min-height: 300px; max-height: 70vh; overflow-y: auto; }
+.column h3 { text-align: center; }
+.task { background: white; padding: 10px; margin: 10px 0; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); cursor: grab; border-left: 5px solid transparent; transition: background 0.3s; }
+.task.high { border-left-color: #e74c3c; }
+.task.medium { border-left-color: #f1c40f; }
+.task.low { border-left-color: #2ecc71; }
+.task.done { background: #d4edda; border-left-color: #28a745; }
+.task.today { background: #fff3cd; border-left-color: #ffc107; }
+.task.overdue { background: #f8d7da; border-left-color: #dc3545; }
+.task.future { background: #d1ecf1; border-left-color: #17a2b8; }
+.time-info, .person-info { font-size: 12px; color: #444; margin-top: 3px; font-style: italic; }
+.checklist-info { font-size: 12px; color: #555; margin-top: 5px; }
+.progress-bar { width: 100%; height: 6px; background: #ddd; border-radius: 6px; margin-top: 4px; overflow: hidden; }
+.progress { height: 100%; background: #4caf50; width: 0%; transition: width 0.3s ease; }
+.actions { margin-top: 5px; text-align: right; }
+.delete { background: #e74c3c; color: white; border: none; }
+.edit { background: #3498db; color: white; border: none; }
+.column::-webkit-scrollbar { width: 6px; }
+.column::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+.modal { display: none; position: fixed; z-index: 999; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); }
+.modal-content { background: #fff; margin: 5% auto; padding: 20px; width: 90%; max-width: 600px; border-radius: 10px; }
+.close { float: right; font-size: 20px; cursor: pointer; }
+ul { padding-left: 20px; }
+.stats { margin-top: 20px; background: #e2e8f0; padding: 10px; border-radius: 10px; }
+.filter-bar { margin-top: 10px; display: flex; gap: 5px; flex-wrap: wrap; }
+.comments { margin-top: 15px; background: #f1f5f9; padding: 8px; border-radius: 6px; max-height:150px; overflow-y:auto; }
+.comment { padding: 4px; border-bottom:1px solid #ddd; }
+.comment strong { color:#2c3e50; }
+body.dark { background: #1e293b; color: #e2e8f0; }
+body.dark .column { background: #334155; }
+body.dark .task { background: #475569; color: #f1f5f9; }
+body.dark .modal-content { background: #334155; color: #f1f5f9; }
+</style>
+</head>
+<body>
+<h2>🗓️ Kanban - Organização CCO</h2>
+<button onclick="toggleDarkMode()">🌙 Alternar Tema</button>
+<input id="taskInput" type="text" placeholder="Digite a tarefa">
+<input id="taskDate" type="date">
+<select id="taskPriority">
+  <option value="high">Alta</option>
+  <option value="medium" selected>Média</option>
+  <option value="low">Baixa</option>
+</select>
+<input id="taskPerson" type="text" placeholder="Responsável">
+<button onclick="addTask()">Adicionar</button>
+<label><input type="checkbox" id="enableAlerts" checked> Ativar alertas</label>
+
+<div class="filter-bar">
+  <input id="searchText" type="text" placeholder="Buscar tarefas" oninput="renderTasks()">
+  <select id="filterStatus" onchange="renderTasks()">
+    <option value="all">Todos</option>
+    <option value="pending">Pendente</option>
+    <option value="inProgress">Em andamento</option>
+    <option value="done">Concluído</option>
+  </select>
+  <select id="filterPriority" onchange="renderTasks()">
+    <option value="all">Todas prioridades</option>
+    <option value="high">Alta</option>
+    <option value="medium">Média</option>
+    <option value="low">Baixa</option>
+  </select>
+</div>
+
+<div class="kanban">
+  <div class="column" id="pendingColumn" ondragover="allowDrop(event)" ondrop="dropTask(event,'pending')"><h3>Pendente</h3></div>
+  <div class="column" id="inProgressColumn" ondragover="allowDrop(event)" ondrop="dropTask(event,'inProgress')"><h3>Em andamento</h3></div>
+  <div class="column" id="doneColumn" ondragover="allowDrop(event)" ondrop="dropTask(event,'done')"><h3>Concluído</h3></div>
+</div>
+
+<div class="stats" id="statsDiv"></div>
+<audio id="alertSound" src="https://www.soundjay.com/button/beep-07.mp3" preload="auto"></audio>
+
+<!-- Modal -->
+<div id="taskModal" class="modal">
+  <div class="modal-content">
+    <span class="close" onclick="closeModal()">&times;</span>
+
+    <h3>
+      <input id="modalTitle" type="text" placeholder="Título da tarefa">
+    </h3>
+
+    <div class="modal-grid">
+      <div>
+        <label>📅 Data:</label>
+        <input id="modalDate" type="date">
+      </div>
+      <div>
+        <label>👤 Responsável:</label>
+        <input id="modalPerson" type="text">
+      </div>
+      <div>
+        <label>⚡ Prioridade:</label>
+        <select id="modalPriority">
+          <option value="high">Alta</option>
+          <option value="medium">Média</option>
+          <option value="low">Baixa</option>
+        </select>
+      </div>
+      <div>
+        <label>📌 Status:</label>
+        <select id="modalStatus">
+          <option value="pending">Pendente</option>
+          <option value="inProgress">Em andamento</option>
+          <option value="done">Concluído</option>
+        </select>
+      </div>
+    </div>
+
+    <label>📝 Descrição:</label>
+    <textarea id="modalDescription" placeholder="Descrição da tarefa"></textarea>
+
+    <div class="checklist-section">
+      <label>☑ Checklist</label>
+      <div class="progress-bar"><div id="modalProgress" class="progress"></div></div>
+      <ul id="checklist"></ul>
+      <button class="btn" onclick="addChecklistItem()">+ Item</button>
+    </div>
+
+    <div class="comments-section">
+      <label>💬 Comentários</label>
+      <div id="commentsBox" class="comments"></div>
+      <input id="newComment" type="text" placeholder="Escreva um comentário...">
+      <button class="btn" onclick="addComment()">Enviar</button>
+    </div>
+
+    <button class="btn save-btn" onclick="saveTaskDetails()">Salvar alterações</button>
+  </div>
+</div>
+
+<style>
+.modal-content {
+  background: #fff;
+  margin: 5% auto; /* Mantém centralizado verticalmente */
+  padding: 20px;
+  width: 90%;       /* Ajusta largura */
+  max-width: 600px; /* Limita tamanho máximo */
+  border-radius: 10px;
+  box-shadow: 0 8px 25px rgba(0,0,0,0.3);
+  box-sizing: border-box; /* garante que padding não aumente a largura */
+}
+
+
+.modal-content input, .modal-content select, .modal-content textarea {
+  width: 95%;
+  padding: 6px 8px;
+  margin-top: 4px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+}
+
+.modal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  margin-bottom: 15px;
+}
+
+.checklist-section, .comments-section {
+  margin-top: 15px;
+}
+
+.comments input {
+  width: calc(100% - 90px); /* deixa espaço para o botão */
+  display: inline-block;
+}
+
+.comments button {
+  width: 80px;
+  display: inline-block;
+}
+
+.btn {
+  padding: 6px 12px;
+  margin-top: 5px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.save-btn {
+  background: #4caf50;
+  color: white;
+  width: 100%;
+  margin-top: 15px;
+}
+
+.close {
+  float: right;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.checklist-section ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+.checklist-section li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+</style>
+
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+let tasks = [], selectedTaskId = null;
+const alertSound = document.getElementById("alertSound");
+const socket = io();
+
+/* ===== Utilitários ===== */
+function parseDateLocal(dateStr){ if(!dateStr) return null; const [y,m,d]=dateStr.split("-").map(Number); return new Date(y,m-1,d); }
+function formatDateBR(dt){ const d=parseDateLocal(dt); return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`; }
+function isToday(task){ const t=new Date(); t.setHours(0,0,0,0); let d=parseDateLocal(task.date); d.setHours(0,0,0,0); return t.getTime()===d.getTime(); }
+function isOverdue(task){ if(task.status==='done') return false; const today=new Date(); today.setHours(0,0,0,0); let d=parseDateLocal(task.date); d.setHours(0,0,0,0); return today>d; }
+function isFuture(task){ const today=new Date(); today.setHours(0,0,0,0); let d=parseDateLocal(task.date); d.setHours(0,0,0,0); return d>today; }
+function timeStatus(task){ if(isToday(task)) return "⏳ vence hoje"; if(isFuture(task)){ let diff=Math.ceil((parseDateLocal(task.date)-new Date())/(1000*60*60*24)); return `🕒 falta ${diff} dia(s)`;} if(isOverdue(task)){ let diff=Math.floor((new Date()-parseDateLocal(task.date))/(1000*60*60*24))+1; return `⚠️ atrasada há ${diff} dia(s)`;} return ""; }
+
+/* ===== API ===== */
+async function loadTasks(){ const res = await fetch("/tasks"); tasks = await res.json(); renderTasks(); }
+async function addTask(){ const text=document.getElementById("taskInput").value, date=document.getElementById("taskDate").value, priority=document.getElementById("taskPriority").value, person=document.getElementById("taskPerson").value; if(!text||!date) return alert("Preencha a tarefa e a data!"); await fetch("/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,date,status:"pending",priority,person,description:"",checklist:[],comments:[]})}); document.getElementById("taskInput").value=""; document.getElementById("taskDate").value=""; document.getElementById("taskPerson").value=""; }
+async function saveTask(task){ await fetch(`/tasks/${task.id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)}); }
+async function deleteTask(id){ if(confirm("Excluir tarefa?")) await fetch(`/tasks/${id}`, {method:"DELETE"}); }
+
+/* ===== Renderização ===== */
+function renderTasks(){ const pending=document.getElementById("pendingColumn"), inProgress=document.getElementById("inProgressColumn"), done=document.getElementById("doneColumn"); pending.innerHTML="<h3>Pendente</h3>"; inProgress.innerHTML="<h3>Em andamento</h3>"; done.innerHTML="<h3>Concluído</h3>"; const search=document.getElementById("searchText").value.toLowerCase(); const statusFilter=document.getElementById("filterStatus").value; const priorityFilter=document.getElementById("filterPriority").value; let stats={pending:0,inProgress:0,done:0,checkDone:0,checkTotal:0}; tasks.sort((a,b)=>parseDateLocal(a.date)-parseDateLocal(b.date)); tasks.forEach(task=>{ if(statusFilter!=="all"&&task.status!==statusFilter) return; if(priorityFilter!=="all"&&task.priority!==priorityFilter) return; if(!task.text.toLowerCase().includes(search)) return; const div=document.createElement("div"); div.className="task "+task.priority+(task.status==='done'?" done":isToday(task)?" today":isOverdue(task)?" overdue":isFuture(task)?" future":""); div.draggable=true; div.ondragstart=e=>e.dataTransfer.setData("text/plain",task.id); let doneItems=(task.checklist||[]).filter(i=>i.done).length; let totalItems=(task.checklist||[]).length; let percent=totalItems>0?Math.round(doneItems/totalItems*100):0; div.innerHTML=`<strong>${task.text}</strong><br><small>${formatDateBR(task.date)}</small><div class="time-info">${timeStatus(task)}</div><div class="person-info">👤 ${task.person||"N/A"}</div><div class="checklist-info">${doneItems}/${totalItems} checklist concluídos</div><div class="progress-bar"><div class="progress" style="width:${percent}%"></div></div><div class="actions"><button class="edit" onclick="event.stopPropagation(); editTask(${task.id})">✏️</button><button class="delete" onclick="event.stopPropagation(); deleteTask(${task.id})">🗑️</button></div>`; div.onclick=()=>openModal(task.id); if(task.status==="pending"){ pending.appendChild(div); stats.pending++; } else if(task.status==="inProgress"){ inProgress.appendChild(div); stats.inProgress++; } else if(task.status==="done"){ done.appendChild(div); stats.done++; } stats.checkDone+=doneItems; stats.checkTotal+=totalItems; }); document.getElementById("statsDiv").innerText=`📊 Pendente: ${stats.pending}, Em andamento: ${stats.inProgress}, Concluído: ${stats.done} | Checklist: ${stats.checkDone}/${stats.checkTotal}`; }
+
+/* ===== Modal ===== */
+function openModal(id){ selectedTaskId=id; const t=tasks.find(x=>x.id===id); document.getElementById("modalTitle").value=t.text; document.getElementById("modalDate").value=t.date; document.getElementById("modalPerson").value=t.person||""; document.getElementById("modalDescription").value=t.description||""; document.getElementById("modalPriority").value=t.priority||"medium"; document.getElementById("modalStatus").value=t.status||"pending"; renderChecklist(); renderComments(); document.getElementById("taskModal").style.display="block"; }
+function closeModal(){ document.getElementById("taskModal").style.display="none"; }
+function saveTaskDetails(){ if(selectedTaskId!==null){ const t=tasks.find(x=>x.id===selectedTaskId); t.text=document.getElementById("modalTitle").value; t.date=document.getElementById("modalDate").value; t.person=document.getElementById("modalPerson").value; t.description=document.getElementById("modalDescription").value; t.priority=document.getElementById("modalPriority").value; t.status=document.getElementById("modalStatus").value; saveTask(t); closeModal(); } }
+
+/* ===== Checklist ===== */
+function renderChecklist(){ const t=tasks.find(x=>x.id===selectedTaskId); const checklist=document.getElementById("checklist"); checklist.innerHTML=""; let doneItems=(t.checklist||[]).filter(i=>i.done).length; let totalItems=(t.checklist||[]).length; let percent=totalItems>0?Math.round(doneItems/totalItems*100):0; document.getElementById("modalProgress").style.width=percent+"%"; (t.checklist||[]).forEach((item,i)=>{ const li=document.createElement("li"); li.innerHTML=`<input type="checkbox" ${item.done?"checked":""} onchange="toggleChecklistItem(${i})"> <input type="text" value="${item.text}" onchange="editChecklistItem(${i},this.value)"> <button onclick="removeChecklistItem(${i})">❌</button>`; checklist.appendChild(li); }); }
+function addChecklistItem(){ const text=prompt("Novo item da checklist:"); if(text){ const t=tasks.find(x=>x.id===selectedTaskId); t.checklist.push({text,done:false}); saveTask(t); renderChecklist(); } }
+function toggleChecklistItem(i){ const t=tasks.find(x=>x.id===selectedTaskId); t.checklist[i].done=!t.checklist[i].done; saveTask(t); renderChecklist(); }
+function editChecklistItem(i,v){ const t=tasks.find(x=>x.id===selectedTaskId); t.checklist[i].text=v; saveTask(t); }
+function removeChecklistItem(i){ const t=tasks.find(x=>x.id===selectedTaskId); t.checklist.splice(i,1); saveTask(t); renderChecklist(); }
+
+/* ===== Comentários ===== */
+function renderComments() {
+    const t = tasks.find(x => x.id === selectedTaskId);
+    const box = document.getElementById("commentsBox");
+    box.innerHTML = "";
+    (t.comments || []).forEach(c => {
+        const div = document.createElement("div");
+        div.className = "comment";
+        div.innerHTML = `<strong>${c.author || "Anon"}:</strong> ${c.text}`;
+        box.appendChild(div);
+    });
+}
+
+function addComment() {
+    const text = document.getElementById("newComment").value.trim();
+    if (!text) return;
+    const t = tasks.find(x => x.id === selectedTaskId);
+    t.comments.push({ text, author: "Você" });
+    saveTask(t);
+    document.getElementById("newComment").value = "";
+    renderComments();
+}
+
+/* ===== Drag & Drop ===== */
+function allowDrop(event) { event.preventDefault(); }
+function dropTask(event, newStatus) {
+    const id = parseInt(event.dataTransfer.getData("text/plain"));
+    const t = tasks.find(x => x.id === id);
+    if (t) {
+        t.status = newStatus;
+        saveTask(t);
+        renderTasks();
+    }
+}
+
+/* ===== Dark Mode ===== */
+function toggleDarkMode() {
+    document.body.classList.toggle("dark");
+}
+
+/* ===== Auto-refresh e alertas ===== */
+setInterval(async () => {
+    await loadTasks(); // busca as tarefas do servidor e renderiza
+    if (document.getElementById("enableAlerts").checked) {
+        tasks.forEach(task => {
+            if (isOverdue(task) && !task.alerted) {
+                alertSound.play();
+                task.alerted = true;
+            }
+        });
+    }
+}, 5000);
+
+/* ===== Inicialização ===== */
+window.onload = () => loadTasks();
+</script>
+</body>
+</html>
